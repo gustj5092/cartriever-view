@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f4f6f8">
+<title>카트리버 위치</title>
+<script type="importmap">
+  { "imports": { "three": "./static/vendor/three/build/three.module.min.js", "three/addons/": "./static/vendor/three/examples/jsm/" } }
+</script>
+<style>
+  :root {
+    --bg: #f4f6f8;
+    --card: #ffffff;
+    --text: #1d2430;
+    --muted: #6b7380;
+    --line: #e2e6eb;
+    --map-bg: #eef1f4;
+    --grid: #dfe4ea;
+    --robot: #1d2430;
+    --trail: rgba(47, 111, 219, 0.45);
+    --station: #6a3fc1;
+    --cart: #9aa3ae;
+    --wall: #3b4452;
+    --sky-top: #dfe7f1;
+    --sky-bottom: #f4f6f8;
+    --c-idle: #8a8f98;
+    --c-search: #2f6fdb;
+    --c-attach: #c48a00;
+    --c-carry: #1e9e5a;
+    --c-done: #1e9e5a;
+    --c-warn: #e07b00;
+    --c-error: #d23c3c;
+    --c-offline: #8a8f98;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12161c; --card: #1b2129; --text: #e8ecf1; --muted: #9aa3ae; --line: #2a323c;
+      --map-bg: #1b2129; --grid: #26303a; --robot: #e8ecf1; --trail: rgba(110, 160, 255, 0.5);
+      --station: #a383ec; --cart: #6b7380; --wall: #8b96a6; --sky-top: #0e1218; --sky-bottom: #1b2129;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+    display: flex; flex-direction: column;
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    gap: 10px;
+  }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 700; }
+  header .tag { font-size: 12px; color: var(--muted); }
+  .status {
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 14px 16px; display: flex; align-items: center; gap: 12px;
+    transition: border-color .3s;
+  }
+  .dot { width: 14px; height: 14px; border-radius: 50%; flex: none; background: var(--c-idle); transition: background .3s; }
+  .dot.live { animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 var(--pulse, rgba(0,0,0,.25)); } 70% { box-shadow: 0 0 0 10px rgba(0,0,0,0); } 100% { box-shadow: 0 0 0 0 rgba(0,0,0,0); } }
+  .status .text { font-size: 20px; font-weight: 700; line-height: 1.25; transition: color .3s; }
+  .status .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; }
+  .stat .label { font-size: 12px; color: var(--muted); }
+  .stat .value { font-size: 22px; font-weight: 700; margin-top: 2px; }
+  .stat .value small { font-size: 14px; font-weight: 600; color: var(--muted); margin-left: 2px; }
+  .stat .value.bump { animation: bump .6s; }
+  @keyframes bump { 30% { transform: scale(1.25); } }
+  .mapbox {
+    position: relative; flex: 1; min-height: 260px;
+    background: var(--map-bg); border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+  }
+  .mapbox canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #scene { background: linear-gradient(var(--sky-top), var(--sky-bottom)); cursor: grab; }
+  .controls button:disabled { opacity: .4; cursor: default; }
+  .controls { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; gap: 6px; justify-content: space-between; pointer-events: none; }
+  .controls .group { display: flex; gap: 4px; pointer-events: auto; background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 3px; }
+  .controls button {
+    font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 999px;
+    border: 0; background: transparent; color: var(--text); cursor: pointer;
+  }
+  .controls button[aria-pressed="true"] { background: var(--text); color: var(--card); }
+  .note {
+    position: absolute; left: 10px; bottom: 10px; right: 90px;
+    font-size: 12px; color: var(--muted); pointer-events: none;
+  }
+  .tag3d {
+    position: absolute; transform: translate(-50%, -100%); pointer-events: none;
+    font-size: 12px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+    background: var(--card); border: 1px solid var(--line); white-space: nowrap;
+  }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); }
+  .legend span::before {
+    content: ""; display: inline-block; width: 12px; height: 4px; border-radius: 2px;
+    margin-right: 5px; vertical-align: middle; background: var(--k);
+  }
+  .legend .robot { --k: var(--robot); }
+  .legend .cart { --k: var(--c-carry); }
+  .legend .station { --k: var(--station); }
+  .legend .trail { --k: var(--trail); }
+  .legend .plan { --k: var(--c-search); }
+  .legend .wait { --k: var(--cart); }
+</style>
+</head>
+<body>
+  <header>
+    <h1 id="title">카트리버</h1>
+    <span class="tag" id="tag">실시간 위치 · 보기 전용</span>
+  </header>
+
+  <section class="status" aria-live="polite">
+    <div class="dot" id="dot"></div>
+    <div>
+      <div class="text" id="status">연결하는 중</div>
+      <div class="sub" id="sub">&nbsp;</div>
+    </div>
+  </section>
+
+  <section class="stats">
+    <div class="stat"><div class="label">스테이션에 있는 카트</div><div class="value" id="stack">–</div></div>
+    <div class="stat"><div class="label">이번 운행에서 넣은 카트</div><div class="value" id="run">–</div></div>
+  </section>
+
+  <section class="mapbox" id="mapbox">
+    <canvas id="map" aria-label="지도 위 로봇 위치"></canvas>
+    <canvas id="scene" aria-label="3D로 본 로봇과 매장" hidden></canvas>
+    <div id="tags"></div>
+    <div class="controls">
+      <div class="group">
+        <button id="view2d" aria-pressed="true">지도</button>
+        <button id="view3d" aria-pressed="false">3D</button>
+      </div>
+      <div class="group">
+        <button id="fit" aria-pressed="true">전체</button>
+        <button id="follow" aria-pressed="false">로봇 따라가기</button>
+      </div>
+    </div>
+    <div class="note" id="note"></div>
+  </section>
+
+  <div class="legend">
+    <span class="robot">로봇</span><span class="cart">운반 중인 카트</span><span class="wait">기다리는 카트</span>
+    <span class="station">스테이션</span><span class="trail">지나온 길</span><span class="plan">갈 길</span>
+  </div>
+
+<script>window.CART_VIEWER = {"live": "", "replay": "replay.json", "replay_map": "replay_map.png", "scan_for": "replay", "built": "2026-12-02 00:57"};</script>
+<script>
+(() => {
+  // null: served by the robot laptop (site_view_server.py), state from api/state.
+  // {live, replay, replay_map, scan_for}: a copy on a web host (tools/build_viewer.py): state from the relay the
+  // laptop pushes to (site_view_relay.py), and a recording whenever the robot is not sending.
+  const viewer = window.CART_VIEWER || null;
+  let source = viewer ? "replay" : "local";            // local | live | replay
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const $ = (id) => document.getElementById(id);
+  const els = Object.fromEntries(["title", "tag", "dot", "status", "sub", "stack", "run", "note", "fit", "follow", "view2d", "view3d", "map", "scene", "tags"].map((id) => [id, $(id)]));
+
+  let snap = null;
+  let failures = 0;
+  let follow = false;
+  let mode = "2d";
+  let lastRun = null;
+  const mapImg = new Image();
+  let mapVersion = null;
+  let mapReady = false;
+  mapImg.onload = () => { mapReady = true; if (scene3d) scene3d.mapChanged(); };
+
+  // The robot pose as drawn: eased towards the reported one, so it glides instead of jumping.
+  const shown = { x: 0, y: 0, yaw: 0, ok: false };
+  function ease(dt) {
+    if (!snap || !snap.robot) return;
+    const r = snap.robot;
+    if (!shown.ok || Math.hypot(r.x - shown.x, r.y - shown.y) > 3) { Object.assign(shown, { x: r.x, y: r.y, yaw: r.yaw, ok: true }); return; }
+    const k = 1 - Math.exp(-dt * 6);
+    shown.x += (r.x - shown.x) * k;
+    shown.y += (r.y - shown.y) * k;
+    shown.yaw += Math.atan2(Math.sin(r.yaw - shown.yaw), Math.cos(r.yaw - shown.yaw)) * k;
+  }
+
+  const press = (btn, on) => btn.setAttribute("aria-pressed", String(on));
+  els.fit.onclick = () => { follow = false; press(els.fit, true); press(els.follow, false); };
+  els.follow.onclick = () => { follow = true; press(els.fit, false); press(els.follow, true); };
+  els.view2d.onclick = () => setView("2d");
+  els.view3d.onclick = () => setView("3d");
+  let want3d = false;
+  function setView(next) {
+    if (next === "3d" && !scene3d) {
+      want3d = true;
+      load3d();                                         // a phone on mobile data: 3D only when asked for
+      els.note.textContent = "3D를 불러오는 중이거나 이 브라우저에서 지원하지 않음";
+      return;
+    }
+    want3d = false;
+    mode = next;
+    els.map.hidden = mode !== "2d";
+    els.scene.hidden = mode !== "3d";
+    els.tags.hidden = mode !== "3d";
+    press(els.view2d, mode === "2d"); press(els.view3d, mode === "3d");
+  }
+
+  async function poll() {
+    try {
+      const res = await fetch("api/state", { cache: "no-store" });
+      if (!res.ok) throw new Error(res.status);
+      snap = await res.json();
+      failures = 0;
+      update();
+    } catch (e) {
+      failures += 1;
+      if (failures >= 3) showOffline();
+    }
+    setTimeout(poll, 250);
+  }
+
+  function showOffline() {
+    els.status.textContent = "로봇 노트북에 접속할 수 없음";
+    els.status.style.color = css("--c-offline");
+    els.sub.textContent = "같은 와이파이에 연결되어 있는지 확인해 주세요";
+    els.dot.style.background = css("--c-offline");
+    els.dot.classList.remove("live");
+  }
+
+  function update() {
+    els.title.textContent = snap.title || "카트리버";
+    const colour = css("--c-" + (snap.status.colour || "idle"));
+    els.status.textContent = snap.status.text;
+    els.status.style.color = colour;
+    els.dot.style.background = colour;
+    els.dot.style.setProperty("--pulse", colour + "88");
+    els.dot.classList.toggle("live", snap.connected && ["search", "attach", "carry"].includes(snap.status.colour));
+    els.sub.textContent = source === "replay" ? "로봇이 운행을 시작하면 실시간으로 바뀝니다"
+      : "마지막 갱신 " + snap.time + (snap.connected ? "" : " · 로봇 상태가 들어오지 않음");
+    els.tag.textContent = source === "replay" ? "녹화 영상 · 보기 전용" : source === "live" ? "실시간 · 보기 전용" : "실시간 위치 · 보기 전용";
+    els.stack.innerHTML = snap.stack == null ? "–" : `${snap.stack}<small>대</small>`;
+    els.run.innerHTML = `${snap.delivered_run}<small>대</small>`;
+    if (lastRun !== null && snap.delivered_run > lastRun) {
+      for (const el of [els.run, els.stack]) { el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); }
+    }
+    lastRun = snap.delivered_run;
+    const img = mapSource();
+    if (img && img.key !== mapVersion) {
+      mapVersion = img.key;
+      mapReady = false;
+      mapImg.src = img.src;
+    }
+    let note = "";
+    if (!snap.robot) note = "로봇 위치를 기다리는 중";
+    else if (!snap.map && snap.robot.frame !== "map") note = "지도 없이 출발점 기준으로 표시 중 (라이다 위치 인식이 꺼져 있음)";
+    else if (!snap.robot.fresh) note = "로봇 위치가 잠시 갱신되지 않음";
+    else if (mode === "3d") note = "끌어서 돌리기 · 두 손가락이나 휠로 확대";
+    els.note.textContent = note;
+  }
+
+  // Where the map picture of the current snapshot comes from; null while there is none (yet).
+  function mapSource() {
+    if (!snap || !snap.map) return null;
+    if (source === "local") return { key: snap.map.version, src: "api/map.png?v=" + snap.map.version };
+    if (source === "replay") return { key: "replay", src: viewer.replay_map };
+    const m = live.tree.map;
+    return m && m.png && m.version === snap.map.version ? { key: "live:" + m.version, src: "data:image/png;base64," + m.png } : null;
+  }
+
+  // =============================================================== viewer mode: the relay, else the recording
+  const live = { tree: {}, at: -1e9, heard: 0, tail: [], es: null };
+  const LIVE_STALE_MS = 5000;                           // no new state for this long: the robot is not sending
+  function onRelay(kind, text) {
+    live.heard = performance.now();
+    let msg;
+    try { msg = JSON.parse(text); } catch (e) { return; }
+    if (!msg || typeof msg.path !== "string") return;
+    const parts = msg.path.split("/").filter(Boolean);
+    if (!parts.length) {
+      live.tree = kind === "patch" ? { ...live.tree, ...(msg.data || {}) } : (msg.data || {});
+      live.tail = [];
+      return;                                           // what was stored there: may be hours old
+    }
+    let node = live.tree;
+    for (const p of parts.slice(0, -1)) { if (typeof node[p] !== "object" || node[p] === null) node[p] = {}; node = node[p]; }
+    const leaf = parts[parts.length - 1];
+    if (kind === "patch" && msg.data && typeof node[leaf] === "object" && node[leaf] !== null) Object.assign(node[leaf], msg.data);
+    else if (msg.data == null) delete node[leaf];
+    else node[leaf] = msg.data;
+    if (parts[0] === "slow") live.tail = [];
+    if (parts[0] === "fast") {
+      live.at = performance.now();                      // the robot wrote this just now
+      const r = live.tree.fast && live.tree.fast.robot;
+      const last = live.tail[live.tail.length - 1];
+      if (r && (!last || Math.hypot(r.x - last[0], r.y - last[1]) >= 0.05)) live.tail.push([r.x, r.y]);
+      if (live.tail.length > 400) live.tail.splice(0, 200);
+    }
+  }
+  function openRelay() {
+    if (!viewer.live || !window.EventSource) return;
+    if (live.es) live.es.close();
+    live.heard = performance.now();
+    const es = live.es = new EventSource(viewer.live + ".json");
+    es.addEventListener("put", (e) => onRelay("put", e.data));
+    es.addEventListener("patch", (e) => onRelay("patch", e.data));
+    es.addEventListener("keep-alive", () => { live.heard = performance.now(); });
+  }
+  function liveSnap() {
+    const f = live.tree.fast, s = live.tree.slow;
+    if (!f || !s || !f.status || !s.geometry || performance.now() - live.at > LIVE_STALE_MS) return null;
+    return { title: "카트리버", plan: [], carts: [], station: null, stack: null, delivered_run: 0, robot: null, connected: false,
+             ...s, ...f, map: s.map || null, plan: (f.connected && live.tree.plan) || [], trail: (s.trail || []).concat(live.tail) };
+  }
+  const replay = { data: null, i: -1, trail: [] };
+  function replaySnap() {
+    const d = replay.data;
+    if (!d || !d.frames.length) return null;
+    const i = Math.floor(Date.now() / 1000 / d.dt) % d.frames.length;    // by the clock: every phone shows the same moment
+    if (i < replay.i) { replay.i = -1; replay.trail = []; }
+    for (let j = replay.i + 1; j <= i; j++) {
+      const r = d.frames[j].robot, last = replay.trail[replay.trail.length - 1];
+      if (r && (!last || Math.hypot(r.x - last[0], r.y - last[1]) >= 0.1)) replay.trail.push([r.x, r.y]);
+    }
+    replay.i = i;
+    return { ...d.base, ...d.frames[i], connected: true, time: new Date().toTimeString().slice(0, 8), trail: replay.trail };
+  }
+  function viewerTick() {
+    const now = performance.now();
+    if (viewer.live && window.EventSource && (!live.es || live.es.readyState === 2 || now - live.heard > 70000)) openRelay();
+    let next = liveSnap(), from = "live";
+    if (!next) { next = replaySnap(); from = "replay"; }
+    if (!next) return;
+    if (from !== source) {                              // another place, another count: no gliding or "+1" between them
+      source = from; shown.ok = false; lastRun = null;
+      if (scene3d) scene3d.reset();
+    }
+    snap = next;
+    update();
+  }
+  function startViewer() {
+    els.sub.textContent = "불러오는 중";
+    openRelay();
+    if (viewer.replay) {
+      fetch(viewer.replay).then((r) => (r.ok ? r.json() : null)).then((d) => { replay.data = d; }).catch(() => {});
+    }
+    setInterval(viewerTick, 200);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) viewerTick(); });
+  }
+
+  function worldBounds() {
+    if (snap && snap.map) {
+      const m = snap.map;
+      return [m.x0, m.y0, m.x0 + m.width * m.resolution, m.y0 + m.height * m.resolution];
+    }
+    const pts = [];
+    if (snap) {
+      if (snap.robot) pts.push([snap.robot.x, snap.robot.y]);
+      if (snap.station) pts.push([snap.station.x, snap.station.y]);
+      for (const p of snap.trail || []) pts.push(p);
+      for (const c of snap.carts || []) pts.push(c);
+    }
+    if (!pts.length) return [-3, -3, 3, 3];
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const half = Math.max((x1 - x0) / 2 + 2, (y1 - y0) / 2 + 2, 3);
+    return [cx - half, cy - half, cx + half, cy + half];
+  }
+
+  // Carts standing in the station: (x, y, yaw) of each marker, in front of the station marker.
+  function stackedCarts() {
+    if (!snap || !snap.station) return [];
+    const st = snap.station, g = snap.geometry;
+    const ax = Math.cos(st.yaw), ay = Math.sin(st.yaw);
+    const out = [];
+    for (let k = 0; k < Math.min(snap.stack || 0, 20); k++) {
+      const d = (g.stack_gap || 0) + g.cart_length + k * (g.nest_pitch || 0.1);
+      out.push([st.x - ax * d, st.y - ay * d, st.yaw]);
+    }
+    return out;
+  }
+
+  // =============================================================== 2D map
+  const ctx = els.map.getContext("2d");
+  function draw2d() {
+    const canvas = els.map;
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (!snap) return;
+
+    let [x0, y0, x1, y1] = worldBounds();
+    if (follow && shown.ok) {
+      const span = 8;
+      [x0, y0, x1, y1] = [shown.x - span / 2, shown.y - span / 2, shown.x + span / 2, shown.y + span / 2];
+    }
+    // A wide room on a tall phone screen (or the other way round): turn it a quarter so it fills the screen.
+    const rot = !follow && ((h > w * 1.15 && (x1 - x0) > (y1 - y0) * 1.15) || (w > h * 1.15 && (y1 - y0) > (x1 - x0) * 1.15));
+    const R = (x, y) => (rot ? [-y, x] : [x, y]);
+    const corners = [R(x0, y0), R(x1, y0), R(x0, y1), R(x1, y1)];
+    const X0 = Math.min(...corners.map((c) => c[0])), X1 = Math.max(...corners.map((c) => c[0]));
+    const Y0 = Math.min(...corners.map((c) => c[1])), Y1 = Math.max(...corners.map((c) => c[1]));
+    const pad = 12, top = 50;
+    const scale = Math.min((w - 2 * pad) / (X1 - X0), (h - top - pad) / (Y1 - Y0));
+    const ox = (w - (X1 - X0) * scale) / 2, oy = pad + (h - top - pad - (Y1 - Y0) * scale) / 2;
+    const S = (x, y) => { const [X, Y] = R(x, y); return [ox + (X - X0) * scale, h - (oy + (Y - Y0) * scale)]; };
+
+    if (snap.map && mapReady) {
+      const m = snap.map;
+      const [px, py] = S(m.x0, m.y0 + m.height * m.resolution);
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(px, py);
+      if (rot) ctx.rotate(-Math.PI / 2);
+      ctx.drawImage(mapImg, 0, 0, m.width * m.resolution * scale, m.height * m.resolution * scale);
+      ctx.restore();
+    } else {
+      ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1;
+      const seg = (a, b) => { ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); };
+      for (let x = Math.ceil(x0); x <= x1; x++) seg(S(x, y0), S(x, y1));
+      for (let y = Math.ceil(y0); y <= y1; y++) seg(S(x0, y), S(x1, y));
+    }
+
+    const g = snap.geometry;
+    const box = (x, y, yaw, from, to, half, fill, stroke) => {
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      const pts = [[from, -half], [to, -half], [to, half], [from, half]].map(([a, b]) => S(x + c * a - s * b, y + s * a + c * b));
+      ctx.beginPath(); pts.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py))); ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke(); }
+    };
+    const label = (text, x, y, colour) => {
+      const [px, py] = S(x, y);
+      ctx.font = "600 12px -apple-system, 'Malgun Gothic', sans-serif";
+      const half = ctx.measureText(text).width / 2 + 4;
+      ctx.fillStyle = colour; ctx.textBaseline = "bottom"; ctx.textAlign = "center";
+      ctx.fillText(text, Math.min(Math.max(px, half), w - half), py - 8);
+    };
+
+    for (const [cx, cy, cyaw] of snap.carts || []) {
+      box(cx, cy, cyaw, 0, g.cart_length, g.cart_half_width, css("--cart") + "55", css("--cart"));
+      label("카트", cx, cy, css("--muted"));
+    }
+    if (snap.station) {
+      const st = snap.station;
+      for (const [cx, cy, cyaw] of stackedCarts().reverse()) box(cx, cy, cyaw, 0, g.cart_length, g.cart_half_width, css("--c-done") + "40", css("--c-done"));
+      box(st.x, st.y, st.yaw, 0, 0.35, 0.45, css("--station") + "33", css("--station"));
+      label("스테이션", st.x, st.y, css("--station"));
+    }
+
+    const line = (pts, colour, width, dash, offset) => {
+      if (!pts || pts.length < 2) return;
+      ctx.beginPath(); pts.forEach(([x, y], i) => { const [px, py] = S(x, y); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+      ctx.strokeStyle = colour; ctx.lineWidth = width; ctx.setLineDash(dash || []); ctx.lineDashOffset = offset || 0;
+      ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(); ctx.setLineDash([]);
+    };
+    const trail = (snap.trail || []).slice();
+    if (shown.ok && trail.length) trail.push([shown.x, shown.y]);
+    line(trail, css("--trail"), 3);
+    line(snap.plan, css("--c-" + (snap.status.colour || "search")), 2.5, [7, 6], -performance.now() / 40);   // marching dashes
+
+    if (snap.robot && shown.ok) {
+      const r = { ...snap.robot, x: shown.x, y: shown.y, yaw: shown.yaw };
+      const accent = css("--c-" + (snap.status.colour || "idle"));
+      const ink = r.fresh ? css("--robot") : css("--muted");
+      const c = Math.cos(r.yaw), s = Math.sin(r.yaw);
+      const at = (a, b) => S(r.x + c * a - s * b, r.y + s * a + c * b);
+      // a soft pulse around the robot while it works
+      if (snap.connected && ["search", "attach", "carry", "warn"].includes(snap.status.colour)) {
+        const phase = (performance.now() % 1600) / 1600;
+        const [cx, cy] = at(0.4, 0);
+        ctx.beginPath(); ctx.arc(cx, cy, 14 + phase * 22, 0, 2 * Math.PI);
+        ctx.strokeStyle = accent; ctx.globalAlpha = 0.5 * (1 - phase); ctx.lineWidth = 3; ctx.stroke(); ctx.globalAlpha = 1;
+      }
+      if (r.carrying) box(r.x, r.y, r.yaw, g.front, g.front + g.cart_length, g.cart_half_width, css("--c-carry") + "55", css("--c-carry"));
+      box(r.x, r.y, r.yaw, -g.rear, g.front, g.half_width, ink, null);
+      const tip = (r.carrying ? g.front + g.cart_length : g.front) + 0.45;
+      const size = Math.max(0.25, 9 / scale);
+      ctx.beginPath(); ctx.moveTo(...at(tip, 0)); ctx.lineTo(...at(tip - size, size * 0.6)); ctx.lineTo(...at(tip - size, -size * 0.6));
+      ctx.closePath(); ctx.fillStyle = accent; ctx.fill();
+      const [rx, ry] = at(0.4, 0);
+      ctx.beginPath(); ctx.arc(rx, ry, 14, 0, 2 * Math.PI); ctx.strokeStyle = accent; ctx.lineWidth = 2; ctx.stroke();
+    }
+
+    const meters = scale > 60 ? 1 : scale > 15 ? 2 : 5;
+    ctx.fillStyle = css("--muted"); ctx.fillRect(w - 12 - meters * scale, h - 14, meters * scale, 3);
+    ctx.font = "11px sans-serif"; ctx.textAlign = "right"; ctx.textBaseline = "bottom";
+    ctx.fillText(meters + " m", w - 12, h - 18);
+  }
+
+  // =============================================================== 3D: scene3d.js (three.js) registers itself here
+  let scene3d = null;
+  window.cartView = {
+    get snap() { return snap; },
+    get follow() { return follow; },
+    get mode() { return mode; },
+    get mapReady() { return mapReady; },
+    shown, css, worldBounds, stackedCarts, mapImg,
+    // where the 3D models are, and whether the venue scan belongs to what is shown now (a copy on a web host
+    // may show a recording made somewhere else than where the robot is driving)
+    urls: viewer ? { listing: "assets.json", asset: (name) => "assets/" + name } : { listing: "api/assets", asset: (name) => "assets/" + name },
+    scanFits() { return !viewer || !viewer.scan_for || viewer.scan_for === "both" || viewer.scan_for === source; },
+    register(s) { scene3d = s; els.view3d.disabled = false; if (mapReady) s.mapChanged(); if (want3d) setView("3d"); },
+    fail(message) { els.view3d.disabled = true; els.view3d.title = message; if (want3d) els.note.textContent = message; },
+  };
+  let asked3d = false;
+  function load3d() {
+    if (asked3d) return;
+    asked3d = true;
+    const script = document.createElement("script");
+    script.type = "module";
+    script.src = "static/scene3d.js";
+    script.onerror = () => window.cartView.fail("3D를 불러오지 못함");
+    document.body.appendChild(script);
+  }
+  if (!viewer) { els.view3d.disabled = true; load3d(); }      // on the laptop's own network: right away
+
+  // =============================================================== loop
+  let last = performance.now();
+  function tick(now) {
+    const dt = Math.min((now - last) / 1000, 0.1);
+    last = now;
+    ease(dt);
+    if (mode === "2d") draw2d();
+    else if (scene3d) scene3d.frame(dt);
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+  if (viewer) startViewer(); else poll();
+})();
+</script>
+</body>
+</html>
