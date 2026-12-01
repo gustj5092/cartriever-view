@@ -147,14 +147,16 @@
     <span class="station">스테이션</span><span class="trail">지나온 길</span><span class="plan">갈 길</span>
   </div>
 
-<script>window.CART_VIEWER = {"live": "https://cartreiver-default-rtdb.asia-southeast1.firebasedatabase.app/live", "replay": "replay.json", "replay_map": "replay_map.png", "scan_for": "replay", "built": "2026-12-02 01:20"};</script>
+<script>window.CART_VIEWER = {"live": "https://cartreiver-default-rtdb.asia-southeast1.firebasedatabase.app/live", "idle": "wait", "scan_for": "replay", "built": "2026-12-02 01:53"};</script>
 <script>
 (() => {
   // null: served by the robot laptop (site_view_server.py), state from api/state.
-  // {live, replay, replay_map, scan_for}: a copy on a web host (tools/build_viewer.py): state from the relay the
-  // laptop pushes to (site_view_relay.py), and a recording whenever the robot is not sending.
+  // {live, idle, replay, replay_map, scan_for}: a copy on a web host (tools/build_viewer.py): state from the relay
+  // the laptop pushes to (site_view_relay.py).  While the robot is not sending: idle "wait" = a "starting soon"
+  // screen (the default), idle "replay" = a recording.
   const viewer = window.CART_VIEWER || null;
-  let source = viewer ? "replay" : "local";            // local | live | replay
+  const idle = viewer && viewer.idle === "replay" ? "replay" : "wait";
+  let source = viewer ? idle : "local";                // local | live | hold | replay | wait
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const $ = (id) => document.getElementById(id);
   const els = Object.fromEntries(["title", "tag", "dot", "status", "sub", "stack", "run", "note", "fit", "follow", "view2d", "view3d", "map", "scene", "tags"].map((id) => [id, $(id)]));
@@ -233,10 +235,13 @@
     els.dot.style.setProperty("--pulse", colour + "88");
     els.dot.classList.toggle("live", snap.connected && ["search", "attach", "carry"].includes(snap.status.colour));
     els.sub.textContent = source === "replay" ? "로봇이 운행을 시작하면 실시간으로 바뀝니다"
+      : source === "wait" ? "로봇이 운행을 시작하면 이 화면에 실시간으로 보입니다"
+      : source === "hold" ? "다시 연결하는 중 · 마지막으로 받은 위치를 보여 줍니다"
       : "마지막 갱신 " + snap.time + (snap.connected ? "" : " · 로봇 상태가 들어오지 않음");
-    els.tag.textContent = source === "replay" ? "녹화 영상 · 보기 전용" : source === "live" ? "실시간 · 보기 전용" : "실시간 위치 · 보기 전용";
+    els.tag.textContent = { replay: "녹화 영상 · 보기 전용", live: "실시간 · 보기 전용", hold: "실시간 · 보기 전용", wait: "대기 · 보기 전용" }[source]
+      || "실시간 위치 · 보기 전용";
     els.stack.innerHTML = snap.stack == null ? "–" : `${snap.stack}<small>대</small>`;
-    els.run.innerHTML = `${snap.delivered_run}<small>대</small>`;
+    els.run.innerHTML = snap.delivered_run == null ? "–" : `${snap.delivered_run}<small>대</small>`;
     if (lastRun !== null && snap.delivered_run > lastRun) {
       for (const el of [els.run, els.stack]) { el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); }
     }
@@ -248,7 +253,7 @@
       mapImg.src = img.src;
     }
     let note = "";
-    if (!snap.robot) note = "로봇 위치를 기다리는 중";
+    if (!snap.robot) note = source === "wait" ? "" : "로봇 위치를 기다리는 중";
     else if (!snap.map && snap.robot.frame !== "map") note = "지도 없이 출발점 기준으로 표시 중 (라이다 위치 인식이 꺼져 있음)";
     else if (!snap.robot.fresh) note = "로봇 위치가 잠시 갱신되지 않음";
     else if (mode === "3d") note = "끌어서 돌리기 · 두 손가락이나 휠로 확대";
@@ -265,8 +270,10 @@
   }
 
   // =============================================================== viewer mode: the relay, else the recording
-  const live = { tree: {}, at: -1e9, heard: 0, tail: [], es: null };
+  const live = { tree: {}, at: -1e9, heard: 0, tail: [], es: null, last: null, seen: false };
   const LIVE_STALE_MS = 5000;                           // no new state for this long: the robot is not sending
+  const HOLD_MS = 60000;                                // ... and for this long the last state stays up (a network gap)
+  const DEFAULT_GEOMETRY = { rear: 0.25, front: 1.02, half_width: 0.4, cart_length: 0.7, cart_half_width: 0.35, stack_gap: 0.05, nest_pitch: 0.1 };
   function onRelay(kind, text) {
     live.heard = performance.now();
     let msg;
@@ -308,6 +315,20 @@
     return { title: "카트리버", plan: [], carts: [], station: null, stack: null, delivered_run: 0, robot: null, connected: false,
              ...s, ...f, map: s.map || null, plan: (f.connected && live.tree.plan) || [], trail: (s.trail || []).concat(live.tail) };
   }
+  // The link dropped in the middle of a run: what was last received, marked as not current.
+  function holdSnap() {
+    const s = live.last;
+    return { ...s, connected: false, plan: [], robot: s.robot ? { ...s.robot, fresh: false } : null,
+             status: { key: "OFFLINE", text: "연결이 잠시 끊겼습니다", colour: "offline" } };
+  }
+  // The robot is not running: no robot on the screen, only the place it last sent (map, station), when there is one.
+  function waitSnap() {
+    const s = live.tree.slow || {};
+    return { title: s.title || "카트리버", time: "", connected: false, robot: null,
+             status: { key: "WAIT", text: live.seen ? "지금은 운행 중이 아닙니다" : "곧 시작합니다", colour: "idle" },
+             map: s.map || null, station: s.station || null, geometry: s.geometry || DEFAULT_GEOMETRY,
+             carts: [], plan: [], trail: [], stack: null, delivered_run: null };
+  }
   const replay = { data: null, i: -1, trail: [] };
   function replaySnap() {
     const d = replay.data;
@@ -325,11 +346,18 @@
     const now = performance.now();
     if (viewer.live && window.EventSource && (!live.es || live.es.readyState === 2 || now - live.heard > 70000)) openRelay();
     let next = liveSnap(), from = "live";
-    if (!next) { next = replaySnap(); from = "replay"; }
+    if (next) { live.last = next; live.seen = true; }
+    else if (idle === "wait" && live.last && now - live.at < HOLD_MS) { next = holdSnap(); from = "hold"; }
+    else if (idle === "replay") { next = replaySnap(); from = "replay"; }
+    else { next = waitSnap(); from = "wait"; }
     if (!next) return;
-    if (from !== source) {                              // another place, another count: no gliding or "+1" between them
-      source = from; shown.ok = false; lastRun = null;
-      if (scene3d) scene3d.reset();
+    if (from !== source) {
+      const same = (a, b) => (a === "live" && b === "hold") || (a === "hold" && b === "live");
+      if (!same(from, source)) {                        // another place, another count: no gliding or "+1" between them
+        shown.ok = false; lastRun = null;
+        if (scene3d) scene3d.reset();
+      }
+      source = from;
     }
     snap = next;
     update();
@@ -337,7 +365,7 @@
   function startViewer() {
     els.sub.textContent = "불러오는 중";
     openRelay();
-    if (viewer.replay) {
+    if (idle === "replay" && viewer.replay) {
       fetch(viewer.replay).then((r) => (r.ok ? r.json() : null)).then((d) => { replay.data = d; }).catch(() => {});
     }
     setInterval(viewerTick, 200);
