@@ -1,0 +1,5 @@
+{
+  "fit": false,
+  "note": "CARTRIEVER_robot.glb (2026-11-26): metres, origin on the floor under the rear axle, glTF +X forward / +Y up / +Z right. Used as it is (no automatic sizing). Front reaches 1.106 m; the measured magnet face is 1.02 m (docking.yaml robot_front_offset_m).",
+  "led_part": "led_bar"
+}
